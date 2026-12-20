@@ -32,7 +32,7 @@
       <nav class="row"></nav>
       <div class="row head-tools">
         <button id="quick-link" class="secondary btn-sm" type="button" aria-label="快速收錄網址" title="快速收錄網址"><i data-lucide="external-link"></i><span>收錄網址</span></button>
-        <button id="settings" type="button" aria-label="設定"><i data-lucide="settings"></i></button>
+        <button id="settings" type="button" aria-label="設定" style="position:relative"><i data-lucide="settings"></i><i class="dot-badge" id="backup-dot" hidden></i></button>
       </div>
     </div>
   </header>
@@ -50,6 +50,8 @@
         <button id="list" type="button" aria-label="清單"><i data-lucide="list"></i></button>
       </div>
     </div>
+    <div id="status-bar" class="row status-bar" hidden></div>
+    <div id="video-quick" class="quick-video-bar" hidden></div>
     <section></section>
   </main>
   <dialog></dialog>

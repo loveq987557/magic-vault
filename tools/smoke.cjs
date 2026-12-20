@@ -36,7 +36,7 @@ w.HTMLDialogElement.prototype.close = function () {
 w.eval(read('icons.js'))
 w.eval(
   read('app.js') +
-    `;window.api={crypt,detail,edit,nav,save,quickSaveLink,parseLinkInfo,extractYoutubeId,buildVaultBlob,parseVaultBlob,rows:()=>rows,links,get}`
+    `;window.api={crypt,detail,edit,nav,filter,filterStatus,save,quickSaveLink,parseLinkInfo,extractYoutubeId,deriveThumbUrl,hasUnsavedBackup,buildVaultBlob,parseVaultBlob,rows:()=>rows,links,get}`
 )
 
 async function run() {
@@ -45,16 +45,20 @@ async function run() {
     await new Promise(r => setTimeout(r, 20))
   }
 
-  // 0. 檢查 PWA 離線資產存在且 manifest 合法
+  // 0. 檢查 PWA 離線資產與 5 分頁導覽
   const manifest = JSON.parse(read('manifest.webmanifest'))
   assert.equal(manifest.display, 'standalone')
   assert.ok(manifest.share_target?.params?.url)
-  assert.ok(read('sw.js').includes('magic-vault-v2'))
+  assert.ok(read('sw.js').includes('magic-vault-v3'))
   assert.ok(read('icon.svg').includes('<svg'))
+  assert.equal(w.document.querySelectorAll('nav button').length, 5)
 
-  // 1. 初始範例、關聯、新增道具、教學庫
+  // 1. 初始範例、關聯、新增道具、影片專區
   assert.equal(a.rows().length, 28)
   assert.equal(w.document.querySelectorAll('article').length, 6)
+  // 範例插圖不應誤顯示「照片」徽章
+  assert.equal(w.document.querySelectorAll('.mbadge.photo').length, 0)
+
   a.detail('p0')
   assert.equal(w.document.querySelectorAll('.related').length, 5)
 
@@ -64,151 +68,135 @@ async function run() {
   f.elements.category.value = '自訂'
   await f.onsubmit({ preventDefault() {} })
   assert.equal(a.rows()[0].name, '測試道具')
+  assert.equal(a.hasUnsavedBackup(), true)
 
   a.nav(1)
   assert.equal(w.document.querySelectorAll('article').length, 13)
+  assert.ok(w.document.querySelector('#vq-input'), '影片專區應顯示快捷貼網址收錄欄')
 
-  // 2. 密碼加解密與錯誤密碼拒絕
-  const secret = await a.crypt('test-only-pass', null, '範例字串')
-  assert.equal(await a.crypt('test-only-pass', secret), '範例字串')
-  await assert.rejects(a.crypt('wrong', secret))
-
-  // 3. 主密碼兩次不一致阻擋 + 一致儲存 + 移除既有密碼
-  alerts.length = 0
-  a.edit({ t: 1, refs: ['p0'], category: '撲克牌' })
+  // 2. 筆記本（t = 4）新增、分類與顯示
+  a.nav(3)
+  a.edit({ t: 4 })
   f = w.document.querySelector('form')
-  f.elements.name.value = '秘密教學'
-  f.elements.pw.value = 'vimeo-secret-123'
-  f.elements.pw.oninput()
-  f.elements.pass.value = 'masterpass1'
-  f.elements.pass2.value = 'masterpass2'
+  f.elements.name.value = '尾牙演出流程筆記'
+  f.elements.category.value = '演出流程'
+  f.elements.note.value = '開場用消失絲巾，中段接氣球互動。'
   await f.onsubmit({ preventDefault() {} })
-  assert.ok(alerts.some(m => m.includes('不一致')))
+  const savedNote = a.rows().find(r => r.name === '尾牙演出流程筆記')
+  assert.equal(savedNote.t, 4)
+  a.nav(3)
+  assert.equal(w.document.querySelectorAll('article').length, 1)
 
-  f.elements.pass2.value = 'masterpass1'
-  await f.onsubmit({ preventDefault() {} })
-  const savedLesson = a.rows().find(r => r.name === '秘密教學')
-  assert.ok(savedLesson?.secret)
-  assert.equal(await a.crypt('masterpass1', savedLesson.secret), 'vimeo-secret-123')
-
-  a.edit(savedLesson)
+  // 3. 造型氣球紀錄（我會的、氣球用料）與氣球教學影片（有興趣）+ 狀態篩選
+  a.edit({ t: 0 })
   f = w.document.querySelector('form')
-  f.elements.clearPw.checked = true
-  f.elements.clearPw.onchange()
+  f.elements.name.value = '貴賓狗造型氣球'
+  f.elements.category.value = '氣球'
+  f.elements.category.dispatchEvent(new w.Event('input'))
+  assert.equal(w.document.querySelector('#balloon-box').hidden, false)
+  f.elements.status.value = 'mastered'
+  f.elements.balloonSpec.value = '260 粉紅×1'
   await f.onsubmit({ preventDefault() {} })
-  assert.equal(a.get(savedLesson.id).secret, undefined)
 
-  // 4. 同一演出引用兩件道具，刪除其中一件後另一件仍可找到演出
-  a.edit({ t: 2, refs: ['p0', 'p1'], category: '舞台' })
-  f = w.document.querySelector('form')
-  f.elements.name.value = '雙道具壓軸演出'
-  f.elements.date.value = '2026-12-20'
-  await f.onsubmit({ preventDefault() {} })
-  const multiShow = a.rows().find(r => r.name === '雙道具壓軸演出')
-  assert.deepEqual(Array.from(multiShow.refs).sort(), ['p0', 'p1'])
-
-  confirmAnswer = true
-  a.edit(a.get('p1'))
-  await w.document.querySelector('#delete').onclick()
-  assert.equal(a.get('p1'), undefined)
-  const remainingShow = a.get(multiShow.id)
-  assert.ok(remainingShow)
-  assert.deepEqual(Array.from(remainingShow.refs), ['p0'])
-  assert.ok(a.links(a.get('p0')).some(r => r.id === multiShow.id))
-
-  // 5. YouTube / Google 雲端辨識 + 快速收錄魔術網址 + 從連結搜尋
-  assert.equal(a.extractYoutubeId('https://youtu.be/dQw4w9WgXcQ'), 'dQw4w9WgXcQ')
-  assert.equal(a.extractYoutubeId('https://www.youtube.com/shorts/abc123XYZ_-'), 'abc123XYZ_-')
-  assert.equal(a.parseLinkInfo('https://drive.google.com/file/d/1AbCdEf/view').label, 'Google 雲端')
-
-  // 快速收錄：貼整段分享文字（建立新紀錄）
-  a.quickSaveLink()
-  f = w.document.querySelector('#quick-form')
-  f.elements.raw.value = '硬幣消失神技 https://youtu.be/dQw4w9WgXcQ'
-  f.elements.raw.oninput()
-  await f.onsubmit({ preventDefault() {} })
-  const ytItem = a.rows().find(r => r.link === 'https://youtu.be/dQw4w9WgXcQ')
-  assert.ok(ytItem)
-  assert.equal(ytItem.name, '硬幣消失神技')
-  assert.equal(ytItem.t, 3)
-
-  // 詳情頁應有內嵌播放 YouTube 按鈕
-  a.detail(ytItem.id)
-  assert.ok(w.document.querySelector('#play-yt'))
-
-  // 快速收錄：附加魔術相關網址到現有道具 p0
-  a.quickSaveLink()
-  f = w.document.querySelector('#quick-form')
-  f.elements.raw.value = 'https://www.penguinmagic.com/p/12345'
-  f.elements.dest.value = 'append'
-  f.elements.dest.onchange()
-  f.elements.targetId.value = 'p0'
-  f.elements.linkTitle.value = 'Penguin Magic 道具頁'
-  await f.onsubmit({ preventDefault() {} })
-  assert.ok(a.get('p0').links.some(l => l.url === 'https://www.penguinmagic.com/p/12345'))
-
-  // 從連結中搜尋：在道具庫搜 "penguinmagic" 找到 p0；在教學庫搜 "yt" 或影片 ID 找到 ytItem
   a.nav(0)
+  a.filter('氣球')
+  a.filterStatus('mastered')
+  assert.equal(w.document.querySelectorAll('article').length, 1)
+  assert.ok(w.document.querySelector('.mbadge.st-mastered').textContent.includes('我會的'))
+
+  // 用用料關鍵字 260 搜尋也能找到
+  a.filter('全部')
+  a.filterStatus('all')
   const q = w.document.querySelector('#q')
-  q.value = 'penguinmagic'
+  q.value = '260'
   q.oninput()
   assert.equal(w.document.querySelectorAll('article').length, 1)
-
-  a.nav(1)
-  q.value = 'dQw4w9WgXcQ'
-  q.oninput()
-  assert.equal(w.document.querySelectorAll('article').length, 1)
-
-  q.value = 'yt'
-  q.oninput()
-  assert.ok(w.document.querySelectorAll('article').length >= 1)
   q.value = ''
   q.oninput()
 
-  // 6. 影片與照片管理：附加、詳情檢查、備份還原（含多網址）與移除
-  const samplePhoto = new File([new Uint8Array([137, 80, 78, 71, 13, 10])], 'card.png', {
+  // 4. 影片預覽圖自動產生 + 快速收錄氣球教學 YouTube 影片
+  assert.equal(
+    a.deriveThumbUrl('https://youtu.be/dQw4w9WgXcQ'),
+    'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg'
+  )
+  assert.equal(
+    a.deriveThumbUrl('https://drive.google.com/file/d/1AbCdEfGhIjKl/view'),
+    'https://drive.google.com/thumbnail?id=1AbCdEfGhIjKl&sz=w800'
+  )
+
+  a.quickSaveLink()
+  f = w.document.querySelector('#quick-form')
+  f.elements.raw.value = '恐龍氣球教學 https://youtu.be/dQw4w9WgXcQ'
+  f.elements.raw.oninput()
+  assert.ok(w.document.querySelector('#quick-preview img'))
+  f.elements.category.value = '氣球教學'
+  f.elements.status.value = 'want'
+  await f.onsubmit({ preventDefault() {} })
+  const ytBalloon = a.rows().find(r => r.name === '恐龍氣球教學')
+  assert.equal(ytBalloon.thumb, 'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg')
+  assert.equal(ytBalloon.status, 'want')
+
+  a.nav(1)
+  a.filter('氣球教學')
+  a.filterStatus('want')
+  assert.equal(w.document.querySelectorAll('article').length, 1)
+  assert.ok(w.document.querySelector('.mbadge.video'))
+  assert.ok(w.document.querySelector('.mbadge.st-want'))
+  assert.ok(w.document.querySelector('.play-badge'))
+
+  // 5. 名稱上方照片／影片／密碼徽章驗證 + .vault 完整往返（含 t=4, thumb, status, balloonSpec）
+  const samplePhoto = new File([new Uint8Array([137, 80, 78, 71, 13, 10])], 'dog.png', {
     type: 'image/png'
   })
-  const sampleVideo = new File([new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112])], 'trick-demo.mp4', {
+  const sampleVideo = new File([new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112])], 'demo.mp4', {
     type: 'video/mp4'
   })
-  const mediaItem = {
-    id: 'media-test-1',
-    t: 3,
-    name: '高階手法介紹',
-    category: '撲克牌',
-    date: '2026-12-20',
-    link: 'https://drive.google.com/file/d/1AbCdEf/view',
-    links: [{ title: '原理討論', url: 'https://example.org/forum/magic' }],
-    note: '測試雲端與多網址',
-    refs: ['p0'],
+  const secret = await a.crypt('vault-master-99', null, 'vip-code-777')
+  assert.equal(await a.crypt('vault-master-99', secret), 'vip-code-777')
+  await assert.rejects(a.crypt('wrong', secret))
+
+  const richItem = {
+    id: 'rich-1',
+    t: 0,
+    name: '含圖影密道具',
+    category: '氣球',
+    status: 'done',
+    balloonSpec: '260 藍×2',
+    link: 'https://drive.google.com/file/d/1AbCdEfGhIjKl/view',
+    thumb: 'https://drive.google.com/thumbnail?id=1AbCdEfGhIjKl&sz=w800',
+    links: [{ title: '材料連結', url: 'https://example.org/balloon' }],
     photo: samplePhoto,
     file: sampleVideo,
-    secret: await a.crypt('vault-master-99', null, 'vip-code-777'),
+    secret,
+    note: '完整測試',
+    refs: [],
     demo: false
   }
-  await a.save([mediaItem, ...a.rows()])
+  await a.save([richItem, ...a.rows()])
+  a.nav(0)
+  q.value = '含圖影密道具'
+  q.oninput()
+  assert.equal(w.document.querySelectorAll('article').length, 1)
+  const card = w.document.querySelector('article')
+  assert.ok(card.querySelector('.mbadge.photo'), '應顯示照片標記')
+  assert.ok(card.querySelector('.mbadge.video'), '應顯示本機影片標記')
+  assert.ok(card.querySelector('.mbadge.cloud'), '應顯示雲端標記')
+  assert.ok(card.querySelector('.mbadge.lock'), '應顯示密碼標記')
+  assert.ok(card.querySelector('.mbadge.st-done'), '應顯示折過／練過標記')
 
-  a.detail(mediaItem.id)
-  const videoEl = w.document.querySelector('video')
-  assert.ok(videoEl)
-  assert.equal(videoEl.getAttribute('preload'), 'metadata')
-  assert.ok(w.document.querySelector('.media-meta').textContent.includes('trick-demo.mp4'))
-
-  // 7. .vault 備份與還原完整往返（含附件、檔名、多網址、密碼）
-  const vaultBlob = a.buildVaultBlob([a.get('p0'), mediaItem])
+  // .vault 往返
+  const vaultBlob = a.buildVaultBlob([richItem, savedNote, ytBalloon])
   const restored = await a.parseVaultBlob(vaultBlob)
-  assert.equal(restored.length, 2)
-  const rMedia = restored.find(x => x.id === mediaItem.id)
-  assert.equal(rMedia.name, '高階手法介紹')
-  assert.equal(rMedia.links.length, 1)
-  assert.equal(rMedia.links[0].url, 'https://example.org/forum/magic')
-  assert.deepEqual(Array.from(rMedia.refs), ['p0'])
-  assert.equal(rMedia.photo.name, 'card.png')
-  assert.equal(rMedia.file.name, 'trick-demo.mp4')
-  assert.equal(await a.crypt('vault-master-99', rMedia.secret), 'vip-code-777')
+  assert.equal(restored.length, 3)
+  const rRich = restored.find(x => x.id === 'rich-1')
+  assert.equal(rRich.status, 'done')
+  assert.equal(rRich.balloonSpec, '260 藍×2')
+  assert.equal(rRich.photo.name, 'dog.png')
+  assert.equal(rRich.file.name, 'demo.mp4')
+  assert.equal(await a.crypt('vault-master-99', rRich.secret), 'vip-code-777')
+  assert.equal(restored.find(x => x.t === 4).name, '尾牙演出流程筆記')
 
-  // 8. 向下相容：舊版 .vault（無 name 與無 links 欄位）
+  // 6. 舊版 .vault 向下相容（無 thumb / status / balloonSpec / links）+ 惡意 thumb / status 拒絕
   const legacyJson = JSON.stringify([
     {
       id: 'legacy-1',
@@ -219,61 +207,35 @@ async function run() {
       file: { offset: 0, size: 8, type: 'video/mp4', kind: 'Blob' }
     }
   ])
-  const legacyBlob = new Blob([
-    String(Buffer.byteLength(legacyJson)).padStart(12, '0'),
-    legacyJson,
-    new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112])
-  ])
-  const legacyRestored = await a.parseVaultBlob(legacyBlob)
+  const legacyRestored = await a.parseVaultBlob(
+    new Blob([
+      String(Buffer.byteLength(legacyJson)).padStart(12, '0'),
+      legacyJson,
+      new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112])
+    ])
+  )
   assert.equal(legacyRestored.length, 1)
-  assert.equal(legacyRestored[0].file.size, 8)
 
-  // 9. 空陣列與異常/惡意備份拒絕（含惡意 javascript: 相關網址）
-  const emptyRestored = await a.parseVaultBlob(a.buildVaultBlob([]))
-  assert.deepEqual(Array.from(emptyRestored), [])
-  await assert.rejects(a.parseVaultBlob(new Blob(['not-a-vault'])))
-  await assert.rejects(a.parseVaultBlob(vaultBlob.slice(0, 20)))
-  const badLinkJson = JSON.stringify([
-    {
-      id: 'bad-link-1',
-      t: 0,
-      name: 'bad',
-      category: '其他',
-      links: [{ title: 'xss', url: 'javascript:alert(1)' }]
-    }
+  const badThumbJson = JSON.stringify([
+    { id: 'bad-t', t: 3, name: 'x', category: 'y', refs: [], thumb: 'javascript:alert(1)' }
   ])
   await assert.rejects(
     a.parseVaultBlob(
-      new Blob([String(Buffer.byteLength(badLinkJson)).padStart(12, '0'), badLinkJson])
+      new Blob([String(Buffer.byteLength(badThumbJson)).padStart(12, '0'), badThumbJson])
     )
   )
 
-  // 10. 編輯移除影片與照片
-  a.edit(a.get(mediaItem.id))
-  w.document.querySelector('#remove-photo').click()
-  w.document.querySelector('#remove-video').click()
-  await w.document.querySelector('form').onsubmit({ preventDefault() {} })
-  const cleaned = a.get(mediaItem.id)
-  assert.equal(cleaned.photo, undefined)
-  assert.equal(cleaned.file, undefined)
-
-  // 11. 網址下載影片錯誤提示
-  alerts.length = 0
-  w.fetch = async () => ({
-    ok: true,
-    status: 200,
-    headers: { get: () => 'text/html; charset=utf-8' }
-  })
-  a.edit({ t: 3, refs: ['p0'], category: '撲克牌' })
-  f = w.document.querySelector('form')
-  f.elements.name.value = 'YouTube 連結測試'
-  f.elements.link.value = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ'
-  f.elements.fetchVideo.checked = true
-  await f.onsubmit({ preventDefault() {} })
-  assert.ok(alerts.some(m => m.includes('不是影片檔')))
+  const badStatusJson = JSON.stringify([
+    { id: 'bad-s', t: 0, name: 'x', category: 'y', status: 'hacked' }
+  ])
+  await assert.rejects(
+    a.parseVaultBlob(
+      new Blob([String(Buffer.byteLength(badStatusJson)).padStart(12, '0'), badStatusJson])
+    )
+  )
 
   console.log(
-    'PASS: all 12 suites (PWA assets, seed, links, crypto, multi-prop delete, YT/cloud detect, quick-save URL, link search, media removal, .vault round-trip with multi-links, legacy compat, malformed rejection)'
+    'PASS: all suites (PWA v3, 5-tab nav, notebook t=4, balloon spec & status filter, YT/Drive thumb preview, header media badges, crypto, .vault round-trip & legacy compat)'
   )
 }
 

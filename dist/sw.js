@@ -1,4 +1,4 @@
-const CACHE_NAME = 'magic-vault-v2'
+const CACHE_NAME = 'magic-vault-v3'
 const CORE_ASSETS = [
   './',
   './index.html',
