@@ -1,0 +1,13 @@
+{
+  "dependencies": {
+    "esbuild": "^0.28.2",
+    "fake-indexeddb": "^6.2.9",
+    "jsdom": "^31.3.0",
+    "lucide": "^1.94.0"
+  },
+  "private": true,
+  "scripts": {
+    "test": "node tools/smoke.cjs",
+    "icons": "esbuild tools/icons.js --bundle --minify --outfile=dist/icons.js"
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "name": "幻術藏閣 Magic Vault",
+  "short_name": "幻術藏閣",
+  "description": "魔術師專用離線道具庫、雲端與 YouTube 影片連結整理、演出紀錄與加密密碼本",
+  "lang": "zh-Hant",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f8f6ef",
+  "theme_color": "#fffdf8",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ],
+  "share_target": {
+    "action": "./index.html",
+    "method": "GET",
+    "params": {
+      "title": "share_title",
+      "text": "share_text",
+      "url": "share_url"
+    }
+  }
+}
